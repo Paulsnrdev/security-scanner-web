@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { scanRequestSchema, type ScanSummary } from "@/types/scan";
+import { scanRequestSchema, type ScanResult, type ScanSummary } from "@/types/scan";
 import { runScan } from "@/lib/scan-runner";
-import { checkScanRateLimit } from "@/lib/rate-limit";
+import { checkScanRateLimit, type RateLimitResult } from "@/lib/rate-limit";
 import { saveScan } from "@/lib/scan-store";
+import { serviceUnavailable } from "@/lib/service-unavailable";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -15,7 +16,12 @@ function getClientIp(request: NextRequest): string {
 
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
-  const rateLimit = await checkScanRateLimit(ip);
+  let rateLimit: RateLimitResult;
+  try {
+    rateLimit = await checkScanRateLimit(ip);
+  } catch (error) {
+    return serviceUnavailable("Rate limit check failed", error);
+  }
 
   if (!rateLimit.success) {
     return NextResponse.json(
@@ -45,22 +51,30 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let result: ScanResult;
   try {
-    const result = await runScan(parsed.data.url);
-    const id = await saveScan(result);
-    const summary: ScanSummary = {
-      id,
-      requestedUrl: result.requestedUrl,
-      finalUrl: result.finalUrl,
-      overallSeverity: result.overallSeverity,
-      summary: result.summary,
-      scannedAt: result.scannedAt,
-    };
-    return NextResponse.json(summary);
+    result = await runScan(parsed.data.url);
   } catch (error) {
     return NextResponse.json(
       { error: `Scan failed: ${(error as Error).message}` },
       { status: 502 }
     );
   }
+
+  let id: string;
+  try {
+    id = await saveScan(result);
+  } catch (error) {
+    return serviceUnavailable("Saving scan failed", error);
+  }
+
+  const summary: ScanSummary = {
+    id,
+    requestedUrl: result.requestedUrl,
+    finalUrl: result.finalUrl,
+    overallSeverity: result.overallSeverity,
+    summary: result.summary,
+    scannedAt: result.scannedAt,
+  };
+  return NextResponse.json(summary);
 }

@@ -22,26 +22,30 @@ export function LoadTestPanel({
     setStatus("running");
     setError(null);
 
+    let response: Response;
     try {
-      const response = await fetch("/api/load-test", {
+      response = await fetch("/api/load-test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ domain }),
       });
-      const body = await response.json();
-
-      if (!response.ok) {
-        setError(body.error ?? "Load test failed.");
-        setStatus("error");
-        return;
-      }
-
-      setRecord(body as LoadTestRecord);
-      setStatus("idle");
     } catch {
-      setError("Could not reach the server. Please try again.");
+      setError("Could not reach the server. Check your connection and try again.");
       setStatus("error");
+      return;
     }
+
+    // Platform timeouts and crashes return HTML or plain text, not JSON.
+    const body = await response.json().catch(() => null);
+
+    if (!response.ok || !body) {
+      setError(body?.error ?? "The server ran into an unexpected error. Please try again later.");
+      setStatus("error");
+      return;
+    }
+
+    setRecord(body as LoadTestRecord);
+    setStatus("idle");
   }
 
   return (
