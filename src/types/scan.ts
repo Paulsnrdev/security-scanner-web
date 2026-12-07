@@ -6,10 +6,17 @@ export const scanRequestSchema = z.object({
     .trim()
     .min(1)
     .max(2048)
-    .url("Must be a valid URL")
-    .refine((value) => /^https?:\/\//i.test(value), {
-      message: "URL must start with http:// or https://",
-    }),
+    // People usually type a bare domain — default it to https. An explicit
+    // scheme is left alone so e.g. ftp:// is still rejected below.
+    .transform((value) => (/^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`))
+    .pipe(
+      z
+        .string()
+        .url("Must be a valid URL")
+        .refine((value) => /^https?:\/\//i.test(value), {
+          message: "URL must start with http:// or https://",
+        })
+    ),
 });
 export type ScanRequest = z.infer<typeof scanRequestSchema>;
 

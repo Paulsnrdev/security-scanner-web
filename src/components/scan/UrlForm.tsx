@@ -63,7 +63,7 @@ export function UrlForm() {
             <input
               id="url"
               type="text"
-              placeholder="https://example.com"
+              placeholder="example.com"
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               disabled={status === "loading"}
