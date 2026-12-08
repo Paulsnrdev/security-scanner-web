@@ -18,27 +18,30 @@ export function UrlForm() {
     setStatus("loading");
     setError(null);
 
+    let response: Response;
     try {
-      const response = await fetch("/api/scan", {
+      response = await fetch("/api/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        setError(body.error ?? "Scan failed.");
-        setStatus("error");
-        return;
-      }
-
-      addToHistory(body as ScanSummary);
-      router.push(`/scan/${body.id}`);
     } catch {
-      setError("Could not reach the scanner. Please try again.");
+      setError("Could not reach the scanner. Check your connection and try again.");
       setStatus("error");
+      return;
     }
+
+    // Platform timeouts and crashes return HTML or plain text, not JSON.
+    const body = await response.json().catch(() => null);
+
+    if (!response.ok || !body) {
+      setError(body?.error ?? "The scanner ran into an unexpected error. Please try again later.");
+      setStatus("error");
+      return;
+    }
+
+    addToHistory(body as ScanSummary);
+    router.push(`/scan/${body.id}`);
   }
 
   return (
@@ -60,7 +63,7 @@ export function UrlForm() {
             <input
               id="url"
               type="text"
-              placeholder="https://example.com"
+              placeholder="example.com"
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               disabled={status === "loading"}

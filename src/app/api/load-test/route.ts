@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getDomainClaim } from "@/lib/domain-store";
 import { getDeviceId } from "@/lib/device-id";
-import { checkLoadTestRateLimit } from "@/lib/rate-limit";
+import { checkLoadTestRateLimit, type RateLimitResult } from "@/lib/rate-limit";
 import { runLoadTest } from "@/lib/load-test-runner";
 import { saveLoadTestRecord } from "@/lib/load-test-store";
+import { serviceUnavailable } from "@/lib/service-unavailable";
 import { LOAD_TEST_DURATION_SECONDS, LOAD_TEST_CONNECTIONS } from "@/lib/constants";
+import type { DomainClaim } from "@/types/domain";
 import type { LoadTestRecord } from "@/types/load-test";
 
 export const runtime = "nodejs";
@@ -28,7 +30,12 @@ export async function POST(request: NextRequest) {
   const { domain } = parsed.data;
 
   const deviceId = await getDeviceId();
-  const claim = deviceId ? await getDomainClaim(domain) : null;
+  let claim: DomainClaim | null;
+  try {
+    claim = deviceId ? await getDomainClaim(domain) : null;
+  } catch (error) {
+    return serviceUnavailable("Domain claim lookup failed", error);
+  }
 
   if (!claim) {
     return NextResponse.json({ error: "Domain not found." }, { status: 404 });
@@ -43,7 +50,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const rateLimit = await checkLoadTestRateLimit(domain);
+  let rateLimit: RateLimitResult;
+  try {
+    rateLimit = await checkLoadTestRateLimit(domain);
+  } catch (error) {
+    return serviceUnavailable("Rate limit check failed", error);
+  }
   if (!rateLimit.success) {
     return NextResponse.json(
       { error: "This domain was load tested recently. Please wait before trying again." },
@@ -54,9 +66,10 @@ export async function POST(request: NextRequest) {
   const createdAt = new Date().toISOString();
   const config = { durationSeconds: LOAD_TEST_DURATION_SECONDS, connections: LOAD_TEST_CONNECTIONS };
 
+  let record: LoadTestRecord;
   try {
     const result = await runLoadTest(domain);
-    const record: LoadTestRecord = {
+    record = {
       domain,
       config,
       status: "COMPLETE",
@@ -65,10 +78,8 @@ export async function POST(request: NextRequest) {
       createdAt,
       completedAt: new Date().toISOString(),
     };
-    await saveLoadTestRecord(record);
-    return NextResponse.json(record);
   } catch (error) {
-    const record: LoadTestRecord = {
+    record = {
       domain,
       config,
       status: "FAILED",
@@ -77,7 +88,15 @@ export async function POST(request: NextRequest) {
       createdAt,
       completedAt: new Date().toISOString(),
     };
-    await saveLoadTestRecord(record);
-    return NextResponse.json(record, { status: 502 });
   }
+
+  // The test already sent real traffic — still return its result if only
+  // persistence fails, rather than discarding it.
+  try {
+    await saveLoadTestRecord(record);
+  } catch (error) {
+    console.error("Saving load test record failed:", error);
+  }
+
+  return NextResponse.json(record, { status: record.status === "COMPLETE" ? 200 : 502 });
 }
